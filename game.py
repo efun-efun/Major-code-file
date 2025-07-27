@@ -34,7 +34,8 @@ def update():
     Manages enemy spawning to maintain consistent gameplay challenge.
     Ensures exactly 10 enemies are present at all times.
     """
-    global enemies # Access global enemy list
+    global enemies
+    enemies = [enemy for enemy in enemies if enemy.enabled]
     if len(enemies) < 10:
         enemy = Enemy() # Create a new enemy instance
         enemy.health_bar.world_scale = (enemy.hp / enemy.max_hp * 1.5, .1, .1) 
@@ -50,6 +51,14 @@ def start_game():
     destroy(b)
     player.disable()
     player = FirstPersonController(model='cube', z=player.z, color=color.clear, origin_y=player.y, speed=8, collider='box', acceleration = 1, walk_speed = 8, run_speed = 10)
+
+# Input handling for shooting and damaging enemies called on mouse click
+def input(key):
+    if key == 'left mouse down' and hasattr(mouse, 'hovered_entity'): # Check if mouse is hovering over an entity
+        if mouse.hovered_entity and hasattr(mouse.hovered_entity, 'hp'): # Ensure hovered entity has hp attribute
+            mouse.hovered_entity.hp -= 25
+            if mouse.hovered_entity.hp <= 0:
+                destroy(mouse.hovered_entity) # Destroy the entity if health is depleted
 
 # Create start game button for menu interface
 b = Button(model='quad', scale=0.08, color=color.clear, text='start\ngame', text_size=1, text_color=color.white)
