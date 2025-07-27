@@ -2,6 +2,7 @@
 from ursina import *
 from config import *
 from ursina.prefabs.first_person_controller import *
+from ursina.shaders import lit_with_shadows_shader
 from spectator import *
 from ursina.camera import *
 from random import uniform
@@ -15,6 +16,7 @@ HealthBar() # Initialize a health bar prefab
 # Create a parent entity for shootable objects
 shootables_parent = Entity()
 mouse.traverse_target = shootables_parent # Set the parent of the camera to the shootables parent
+shader=lit_with_shadows_shader # Use a shader that supports lighting and shadows
 
 class Enemy(Entity):
     """
@@ -23,10 +25,13 @@ class Enemy(Entity):
     The enemy is initialized with random position.
     """
     def __init__(self, **kwargs):
-        super().__init__(parent=shootables_parent, model='cube', scale=(1, 2, 1), origin_y=-.5, position=(random.randint(-10, 10), 0, random.randint(-10, 10)), color=color.light_gray, collider='box', **kwargs)
-        self.health_bar = Entity(parent=self, model='cube', color=color.green, position=(0, 1.5, 0), scale=(1.5, 0.1, 0.1), billboard=True) # Create a health bar for the enemy
+        super().__init__(parent=shootables_parent, model='cube', scale=(1, 2, 1), origin_y=-.5, position=(random.randint(-10, 10), 0, random.randint(-10, 10)), color=color.light_gray, collider='box',shader=lit_with_shadows_shader, **kwargs)
+        self.health_bar = Entity(parent=self, model='cube', color=color.green, position=(0, 1.5, 0), scale=(1.5, 0.1, 0.1), unlit=True, billboard=True) # Create a health bar for the enemy
         self.max_hp = 100
         self.hp = self.max_hp
+        
+        # Set the health bar to always be bright
+        self.health_bar.always_on_top = True  # Render on top of other objects
 
     def take_damage(self, damage):
         """
