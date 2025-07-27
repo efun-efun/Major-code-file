@@ -23,8 +23,8 @@ class Enemy(Entity):
     The enemy is initialized with random position.
     """
     def __init__(self, **kwargs):
-        super().__init__(parent=shootables_parent, model='cube', scale_y=2, origin_y=-.5, origin_x=random.randint(-10, 10), origin_z=random.randint(-10, 10), color=color.light_gray, collider='box', **kwargs)
-        self.health_bar = Entity(parent=self, y=1.2, model='cube', color=color.red, world_scale=(1.5,.1,.1))
+        super().__init__(parent=shootables_parent, model='cube', scale=(1, 2, 1), origin_y=-.5, position=(random.randint(-10, 10), 0, random.randint(-10, 10)), color=color.light_gray, collider='box', **kwargs)
+        self.health_bar = Entity(parent=self, model='cube', color=color.green, position=(0, 1.5, 0), scale=(1.5, 0.1, 0.1), billboard=True) # Create a health bar for the enemy
         self.max_hp = 100
         self.hp = self.max_hp
 
@@ -36,7 +36,7 @@ class Enemy(Entity):
         self.hp -= damage
         # Update health bar scale based on remaining HP percentage
         health_percentage = max(0, self.hp / self.max_hp)
-        self.health_bar.world_scale = (health_percentage * 1.5, .1, .1)
+        self.health_bar.scale_x = health_percentage
 
         # Change health bar color based on remaining health
         if health_percentage > 0.6:
