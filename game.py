@@ -1,5 +1,6 @@
 # Import required modules from Ursina engine
 from ursina import *
+from config import *
 from ursina.prefabs.first_person_controller import *
 from spectator import *
 from ursina.camera import *
@@ -8,7 +9,7 @@ from ursina.prefabs.health_bar import HealthBar
 # Initialize the main Ursina application instance
 app = Ursina()
 # Set window to 30% of screen size
-window.windowed_size = 0.3
+window.windowed_size = WINDOW_SIZE
 window.update_aspect_ratio() # Maintain proper aspect ratio after resize
 HealthBar() # Initialize a health bar prefab
 # Create a parent entity for shootable objects
@@ -27,6 +28,27 @@ class Enemy(Entity):
         self.max_hp = 100
         self.hp = self.max_hp
 
+    def take_damage(self, damage):
+        """
+        Apply damage to enemy and update health bar visualization.
+        Returns True if enemy is killed, False otherwise.
+        """
+        self.hp -= damage
+        # Update health bar scale based on remaining HP percentage
+        health_percentage = max(0, self.hp / self.max_hp)
+        self.health_bar.world_scale = (health_percentage * 1.5, .1, .1)
+
+        # Change health bar color based on remaining health
+        if health_percentage > 0.6:
+            self.health_bar.color = color.green
+        elif health_percentage > 0.3:
+            self.health_bar.color = color.yellow
+        else:
+            self.health_bar.color = color.red
+
+        # Return True if the enemy is dead (HP <= 0)
+        return self.hp <= 0
+
 enemies = []
 def update():
     """
@@ -36,7 +58,7 @@ def update():
     """
     global enemies
     enemies = [enemy for enemy in enemies if enemy.enabled]
-    if len(enemies) < 10:
+    if len(enemies) < MAX_ENEMIES:
         enemy = Enemy() # Create a new enemy instance
         enemy.health_bar.world_scale = (enemy.hp / enemy.max_hp * 1.5, .1, .1) 
         enemies.append(enemy)
@@ -50,14 +72,18 @@ def start_game():
     global player # Access global player variable
     destroy(b)
     player.disable()
-    player = FirstPersonController(model='cube', z=player.z, color=color.clear, origin_y=player.y, speed=8, collider='box', acceleration = 1, walk_speed = 8, run_speed = 10)
+    player = FirstPersonController(model='cube', z=player.z, color=color.clear, origin_y=player.y, speed=PLAYER_SPEED, collider='box', acceleration = 1, walk_speed = 8, run_speed = 10)
 
 # Input handling for shooting and damaging enemies called on mouse click
 def input(key):
     if key == 'left mouse down' and hasattr(mouse, 'hovered_entity'): # Check if mouse is hovering over an entity
         if mouse.hovered_entity and hasattr(mouse.hovered_entity, 'hp'): # Ensure hovered entity has hp attribute
-            mouse.hovered_entity.hp -= 25
-            if mouse.hovered_entity.hp <= 0:
+            # Use the enemy's take_damage method for proper health management
+            enemy_killed = mouse.hovered_entity.take_damage(25)
+
+            if enemy_killed: # Remove entity if health is depleted before destroying
+                if mouse.hovered_entity in enemies:
+                    enemies.remove(mouse.hovered_entity)
                 destroy(mouse.hovered_entity) # Destroy the entity if health is depleted
 
 # Create start game button for menu interface
