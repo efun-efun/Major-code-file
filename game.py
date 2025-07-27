@@ -1,17 +1,26 @@
+# Import required modules from Ursina engine
 from ursina import *
 from ursina.prefabs.first_person_controller import *
 from spectator import *
 from ursina.camera import *
 from random import uniform
 from ursina.prefabs.health_bar import HealthBar
+# Initialize the main Ursina application instance
 app = Ursina()
+# Set window to 30% of screen size
 window.windowed_size = 0.3
-window.update_aspect_ratio()
-HealthBar()
+window.update_aspect_ratio() # Maintain proper aspect ratio after resize
+HealthBar() # Initialize a health bar prefab
+# Create a parent entity for shootable objects
 shootables_parent = Entity()
-mouse.traverse_target = shootables_parent
+mouse.traverse_target = shootables_parent # Set the parent of the camera to the shootables parent
 
 class Enemy(Entity):
+    """
+    A simple enemy class that inherits from Entity. 
+    It represents an enemy in the game with a health bar.
+    The enemy is initialized with random position.
+    """
     def __init__(self, **kwargs):
         super().__init__(parent=shootables_parent, model='cube', scale_y=2, origin_y=-.5, origin_x=random.randint(-10, 10), origin_z=random.randint(-10, 10), color=color.light_gray, collider='box', **kwargs)
         self.health_bar = Entity(parent=self, y=1.2, model='cube', color=color.red, world_scale=(1.5,.1,.1))
@@ -20,27 +29,45 @@ class Enemy(Entity):
 
 enemies = []
 def update():
-    global enemies
+    """
+    Main game loop function called every frame by Ursina.
+    Manages enemy spawning to maintain consistent gameplay challenge.
+    Ensures exactly 10 enemies are present at all times.
+    """
+    global enemies # Access global enemy list
     if len(enemies) < 10:
-        enemy = Enemy()
+        enemy = Enemy() # Create a new enemy instance
+        enemy.health_bar.world_scale = (enemy.hp / enemy.max_hp * 1.5, .1, .1) 
         enemies.append(enemy)
 
 def start_game():
-    global player
+    """
+    Transition function from menu state to active gameplay.
+    Switches player from spectator mode to first-person controller.
+    Removes menu UI elements and initializes game systems.
+    """
+    global player # Access global player variable
     destroy(b)
     player.disable()
     player = FirstPersonController(model='cube', z=player.z, color=color.clear, origin_y=player.y, speed=8, collider='box', acceleration = 1, walk_speed = 8, run_speed = 10)
 
-
+# Create start game button for menu interface
 b = Button(model='quad', scale=0.08, color=color.clear, text='start\ngame', text_size=1, text_color=color.white)
-b.on_click = start_game
+b.on_click = start_game # Assign click handler function
 
 
+# Create game environment
 
+# Ground plane serves as the main play area
 ground = Entity(model='plane', collider='box', scale=(100, 1, 100), texture='grass', texture_scale=(4,4))
+# Create a spectator camera for initial game state
 player = Spectator(model='cube', z=-10, color=color.clear, origin_y=-0.5, speed=1, collider='box')
-player.collider = BoxCollider(player, Vec3(0,1,0), Vec3(1,2,1))
+player.collider = BoxCollider(player, Vec3(0,1,0), Vec3(1,2,1)) # Define custom collision box for player
+# Set up lighting system
 sun = DirectionalLight()
 sun.look_at(Vec3(1,-1,-1))
+# Create sky system for visual atmosphere
 Sky(color=color.light_gray, texture='sky_sunset')
+# Start the main application loop
+# This begins the game execution and handles all updates, rendering, and input
 app.run()
