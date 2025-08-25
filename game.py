@@ -68,6 +68,10 @@ class Enemy(Entity):
         self.movement_speed = 5   # Base movement speed
         self.last_known_player_pos = None  # Track player's last known position
         
+        # Collision system
+        self.ground_level = 0  # Y position for ground level
+        self.collision_buffer = 0.5  # Buffer distance from walls
+
         # Patrol system
         self.patrol_points = self.generate_patrol_points()  # Generate random patrol route
         self.current_patrol_index = 0  # Current patrol point target
@@ -87,14 +91,77 @@ class Enemy(Entity):
             unlit=True
         )
 
+    def check_wall_collision(self, new_position):
+        """
+        Check if the new position would cause collision with walls.
+        Returns True if collision would occur, False otherwise.
+        """
+        # Get wall boundaries (accounting for enemy size and buffer)
+        wall_buffer = self.collision_buffer + 0.5  # Half of enemy width
+        
+        # Ground boundaries (100x100 ground with walls at edges)
+        min_x = -ground_size/2 + wall_buffer
+        max_x = ground_size/2 - wall_buffer
+        min_z = -ground_size/2 + wall_buffer
+        max_z = ground_size/2 - wall_buffer
+        
+        # Check if new position is outside boundaries
+        if (new_position.x < min_x or new_position.x > max_x or
+            new_position.z < min_z or new_position.z > max_z):
+            return True
+        
+        return False
+
+    def apply_ground_collision(self):
+        """
+        Ensure enemy stays on the ground level.
+        Prevents enemies from falling through the floor.
+        """
+        if self.y < self.ground_level:
+            self.y = self.ground_level
+
+    def move_with_collision(self, direction, speed):
+        """
+        Move the enemy while checking for collisions.
+        Prevents movement if it would cause collision with walls.
+        """
+        # Calculate new position
+        movement = direction * speed * time.dt
+        new_position = self.position + movement
+        
+        # Check for wall collision
+        if not self.check_wall_collision(new_position):
+            # Safe to move
+            self.position = new_position
+        else:
+            # Try moving in individual axes to allow sliding along walls
+            # Try X movement only
+            new_pos_x = Vec3(self.position.x + movement.x, self.position.y, self.position.z)
+            if not self.check_wall_collision(new_pos_x):
+                self.position = new_pos_x
+            # Try Z movement only
+            else:
+                new_pos_z = Vec3(self.position.x, self.position.y, self.position.z + movement.z)
+                if not self.check_wall_collision(new_pos_z):
+                    self.position = new_pos_z
+        
+        # Always apply ground collision
+        self.apply_ground_collision()
+
     def generate_patrol_points(self):
         """
         Generate 3-5 random patrol points around the enemy's spawn location.
         Creates a patrol route for the enemy to follow when not engaging player.
+        Ensures patrol points are within wall boundaries.
         """
         num_points = random.randint(3, 5)
         points = []
         base_x, base_z = self.x, self.z
+        
+        # Define safe patrol area (within walls)
+        safe_margin = 5
+        min_coord = -ground_size/2 + safe_margin
+        max_coord = ground_size/2 - safe_margin
         
         for i in range(num_points):
             # Generate points in a circle around spawn point
@@ -103,11 +170,11 @@ class Enemy(Entity):
             patrol_x = base_x + math.cos(angle) * radius
             patrol_z = base_z + math.sin(angle) * radius
             
-            # Keep patrol points within game bounds
-            patrol_x = max(-20, min(20, patrol_x))
-            patrol_z = max(-20, min(20, patrol_z))
+            # Keep patrol points within safe boundaries
+            patrol_x = max(min_coord, min(max_coord, patrol_x))
+            patrol_z = max(min_coord, min(max_coord, patrol_z))
             
-            points.append(Vec3(patrol_x, 0, patrol_z))
+            points.append(Vec3(patrol_x, self.ground_level, patrol_z))
         
         return points
 
@@ -182,9 +249,9 @@ class Enemy(Entity):
                 self.current_patrol_index = (self.current_patrol_index + 1) % len(self.patrol_points)
                 self.patrol_wait_time = random.uniform(1, 3)  # Wait 1-3 seconds
         else:
-            # Move toward current patrol point
+            # Move toward current patrol point with collision checking
             direction = (target_point - self.position).normalized()
-            self.position += direction * self.movement_speed * 0.5 * time.dt  # Slower patrol speed
+            self.move_with_collision(direction, self.movement_speed * 0.5)  # Slower patrol speed
 
     def chase_behavior(self):
         """
@@ -197,8 +264,8 @@ class Enemy(Entity):
         target_pos = Vec3(window.player.position.x, 0, window.player.position.z)
         direction = (target_pos - self.position).normalized()
         
-        # Move toward player at full speed
-        self.position += direction * self.movement_speed * time.dt
+        # Move toward player at full speed with collision checking
+        self.move_with_collision(direction, self.movement_speed)
         
         # Face the player
         self.look_at(target_pos)
@@ -236,9 +303,9 @@ class Enemy(Entity):
         if not hasattr(window, 'player') or not window.player:
             return
             
-        # Move away from player
+        # Move away from player with collision checking
         direction = (self.position - window.player.position).normalized()
-        self.position += direction * self.movement_speed * 1.5 * time.dt  # Faster flee speed
+        self.move_with_collision(direction, self.movement_speed * 1.5)  # Faster flee speed
         
         # Face away from player
         self.look_at(self.position + direction)
@@ -305,6 +372,8 @@ def update():
         enemy = Enemy() # Create a new enemy instance
         enemies.append(enemy)
 
+    update_sprint()
+
 def start_game():
     """
     Transition function from menu state to active gameplay.
@@ -328,6 +397,14 @@ def start_game():
     
     # Make player accessible to enemies
     window.player = player
+
+# Sprint functionality
+def update_sprint():
+    if hasattr(window, 'player') and window.player:
+        if held_keys['shift']:
+            window.player.speed = 15  # Sprint speed
+        else:
+            window.player.speed = 8   # Normal walk speed
 
 # Input handling for shooting and damaging enemies called on mouse click
 def input(key):
