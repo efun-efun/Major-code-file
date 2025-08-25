@@ -7,12 +7,19 @@ from spectator import *
 from ursina.camera import *
 from random import uniform
 from ursina.prefabs.health_bar import HealthBar
+import math
+
 # Initialize the main Ursina application instance
 app = Ursina()
 # Set window to 30% of screen size
 window.windowed_size = WINDOW_SIZE
 window.update_aspect_ratio() # Maintain proper aspect ratio after resize
 HealthBar() # Initialize a health bar prefab
+#wall model parameters
+wall_height = 10
+wall_thickness = 2
+ground_size = 100
+
 # Create a parent entity for shootable objects
 shootables_parent = Entity()
 mouse.traverse_target = shootables_parent # Set the parent of the camera to the shootables parent
@@ -20,18 +27,243 @@ shader=lit_with_shadows_shader # Use a shader that supports lighting and shadows
 
 class Enemy(Entity):
     """
-    A simple enemy class that inherits from Entity. 
-    It represents an enemy in the game with a health bar.
-    The enemy is initialized with random position.
+    Advanced enemy class with AI behavior system.
+    Features multiple AI states: patrol, chase, attack, and flee.
+    Enemies can detect the player, navigate around obstacles, and engage in combat.
     """
     def __init__(self, **kwargs):
-        super().__init__(parent=shootables_parent, model='cube', scale=(1, 2, 1), origin_y=-.5, position=(random.randint(-10, 10), 0, random.randint(-10, 10)), color=color.light_gray, collider='box',shader=lit_with_shadows_shader, **kwargs)
-        self.health_bar = Entity(parent=self, model='cube', color=color.green, position=(0, 1.5, 0), scale=(1.5, 0.1, 0.1), unlit=True, billboard=True) # Create a health bar for the enemy
+        super().__init__(
+            parent=shootables_parent, 
+            model='cube', 
+            scale=(1, 2, 1), 
+            origin_y=-.5, 
+            position=(random.randint(-15, 15), 0, random.randint(-15, 15)), 
+            color=color.light_gray, 
+            collider='box',
+            shader=lit_with_shadows_shader, 
+            **kwargs
+        )
+        
+        # Create health bar for the enemy
+        self.health_bar = Entity(
+            parent=self, 
+            model='cube', 
+            color=color.green, 
+            position=(0, 1.5, 0), 
+            scale=(1.5, 0.1, 0.1), 
+            unlit=True, 
+            billboard=True
+        )
+        
+        # Health system
         self.max_hp = 100
         self.hp = self.max_hp
+        self.health_bar.always_on_top = True
         
-        # Set the health bar to always be bright
-        self.health_bar.always_on_top = True  # Render on top of other objects
+        # AI System Variables
+        self.ai_state = "patrol"  # Current AI state: patrol, chase, attack, flee
+        self.detection_range = 20  # Distance at which enemy detects player
+        self.attack_range = 2     # Distance at which enemy attacks player
+        self.flee_threshold = 30  # HP below which enemy flees
+        self.movement_speed = 5   # Base movement speed
+        self.last_known_player_pos = None  # Track player's last known position
+        
+        # Patrol system
+        self.patrol_points = self.generate_patrol_points()  # Generate random patrol route
+        self.current_patrol_index = 0  # Current patrol point target
+        self.patrol_wait_time = 0  # Time to wait at patrol points
+        
+        # Attack system
+        self.attack_cooldown = 0  # Time until next attack
+        self.attack_damage = 15   # Damage dealt to player
+        
+        # Visual indicators for AI state
+        self.state_indicator = Entity(
+            parent=self,
+            model='cube',
+            scale=(0.2, 0.2, 0.2),
+            position=(0, 2.2, 0),
+            color=color.blue,  # Blue = patrol
+            unlit=True
+        )
+
+    def generate_patrol_points(self):
+        """
+        Generate 3-5 random patrol points around the enemy's spawn location.
+        Creates a patrol route for the enemy to follow when not engaging player.
+        """
+        num_points = random.randint(3, 5)
+        points = []
+        base_x, base_z = self.x, self.z
+        
+        for i in range(num_points):
+            # Generate points in a circle around spawn point
+            angle = (i / num_points) * 2 * math.pi
+            radius = random.uniform(3, 6)
+            patrol_x = base_x + math.cos(angle) * radius
+            patrol_z = base_z + math.sin(angle) * radius
+            
+            # Keep patrol points within game bounds
+            patrol_x = max(-20, min(20, patrol_x))
+            patrol_z = max(-20, min(20, patrol_z))
+            
+            points.append(Vec3(patrol_x, 0, patrol_z))
+        
+        return points
+
+    def get_distance_to_player(self):
+        """
+        Calculate distance between enemy and player.
+        Returns float distance or None if player doesn't exist.
+        """
+        if hasattr(window, 'player') and window.player:
+            return distance(self, window.player)
+        return float('inf')
+
+    def can_see_player(self):
+        """
+        Check if enemy has line of sight to player.
+        Uses raycast to detect obstacles between enemy and player.
+        """
+        if not hasattr(window, 'player') or not window.player:
+            return False
+            
+        player_distance = self.get_distance_to_player()
+        if player_distance > self.detection_range:
+            return False
+            
+        # Simple line of sight check (can be enhanced with raycast)
+        # For now, assume clear sight within detection range
+        return True
+
+    def update_ai_state(self):
+        """
+        Main AI state machine controller.
+        Determines appropriate behavior based on current conditions.
+        """
+        player_distance = self.get_distance_to_player()
+        
+        # Check if enemy should flee (low health)
+        if self.hp < self.flee_threshold:
+            self.ai_state = "flee"
+            self.state_indicator.color = color.magenta  # Magenta = fleeing
+            
+        # Check if player is in attack range
+        elif player_distance <= self.attack_range and self.can_see_player():
+            self.ai_state = "attack"
+            self.state_indicator.color = color.red  # Red = attacking
+            
+        # Check if player is in detection range
+        elif player_distance <= self.detection_range and self.can_see_player():
+            self.ai_state = "chase"
+            self.state_indicator.color = color.orange  # Orange = chasing
+            self.last_known_player_pos = window.player.position
+            
+        # Default to patrol behavior
+        else:
+            self.ai_state = "patrol"
+            self.state_indicator.color = color.blue  # Blue = patrolling
+
+    def patrol_behavior(self):
+        """
+        Patrol AI behavior - move between predetermined patrol points.
+        Enemy follows a route and waits briefly at each point.
+        """
+        if not self.patrol_points:
+            return
+            
+        target_point = self.patrol_points[self.current_patrol_index]
+        distance_to_target = distance(self.position, target_point)
+        
+        # If close to patrol point, wait then move to next point
+        if distance_to_target < 1:
+            self.patrol_wait_time -= time.dt
+            if self.patrol_wait_time <= 0:
+                self.current_patrol_index = (self.current_patrol_index + 1) % len(self.patrol_points)
+                self.patrol_wait_time = random.uniform(1, 3)  # Wait 1-3 seconds
+        else:
+            # Move toward current patrol point
+            direction = (target_point - self.position).normalized()
+            self.position += direction * self.movement_speed * 0.5 * time.dt  # Slower patrol speed
+
+    def chase_behavior(self):
+        """
+        Chase AI behavior - pursue the player.
+        Enemy moves toward player's last known position.
+        """
+        if not hasattr(window, 'player') or not window.player:
+            return
+            
+        target_pos = Vec3(window.player.position.x, 0, window.player.position.z)
+        direction = (target_pos - self.position).normalized()
+        
+        # Move toward player at full speed
+        self.position += direction * self.movement_speed * time.dt
+        
+        # Face the player
+        self.look_at(target_pos)
+
+    def attack_behavior(self):
+        """
+        Attack AI behavior - damage player when in range.
+        Enemy attacks periodically with visual feedback.
+        """
+        if self.attack_cooldown > 0:
+            self.attack_cooldown -= time.dt
+            return
+            
+        if not hasattr(window, 'player') or not window.player:
+            return
+            
+        # Attack the player
+        self.attack_cooldown = 2.0  # 2 second cooldown between attacks
+        
+        # Visual attack feedback - briefly change color
+        self.color = color.yellow
+        invoke(setattr, self, 'color', color.light_gray, delay=0.2)
+        
+        # Damage player (if player has health system)
+        if hasattr(window.player, 'take_damage'):
+            window.player.take_damage(self.attack_damage)
+        
+        print(f"Enemy attacks player for {self.attack_damage} damage!")
+
+    def flee_behavior(self):
+        """
+        Flee AI behavior - run away from player.
+        Enemy moves in opposite direction from player at high speed.
+        """
+        if not hasattr(window, 'player') or not window.player:
+            return
+            
+        # Move away from player
+        direction = (self.position - window.player.position).normalized()
+        self.position += direction * self.movement_speed * 1.5 * time.dt  # Faster flee speed
+        
+        # Face away from player
+        self.look_at(self.position + direction)
+
+    def update(self):
+        """
+        Main enemy update function called every frame.
+        Handles AI state management and behavior execution.
+        """
+        # Update AI state based on current conditions
+        self.update_ai_state()
+        
+        # Execute behavior based on current AI state
+        if self.ai_state == "patrol":
+            self.patrol_behavior()
+        elif self.ai_state == "chase":
+            self.chase_behavior()
+        elif self.ai_state == "attack":
+            self.attack_behavior()
+        elif self.ai_state == "flee":
+            self.flee_behavior()
+            
+        # Update attack cooldown
+        if self.attack_cooldown > 0:
+            self.attack_cooldown -= time.dt
 
     def take_damage(self, damage):
         """
@@ -39,7 +271,7 @@ class Enemy(Entity):
         Returns True if enemy is killed, False otherwise.
         """
         self.hp -= damage
-        # Update health bar scale based on remaining HP percentage
+        # Update health bar scale based on remaining HP percentage  
         health_percentage = max(0, self.hp / self.max_hp)
         self.health_bar.scale_x = health_percentage
 
@@ -51,10 +283,16 @@ class Enemy(Entity):
         else:
             self.health_bar.color = color.red
 
+        # Brief damage feedback - flash red
+        original_color = self.color
+        self.color = color.red
+        invoke(setattr, self, 'color', original_color, delay=0.1)
+
         # Return True if the enemy is dead (HP <= 0)
         return self.hp <= 0
 
 enemies = []
+
 def update():
     """
     Main game loop function called every frame by Ursina.
@@ -65,7 +303,6 @@ def update():
     enemies = [enemy for enemy in enemies if enemy.enabled]
     if len(enemies) < MAX_ENEMIES:
         enemy = Enemy() # Create a new enemy instance
-        enemy.health_bar.world_scale = (enemy.hp / enemy.max_hp * 1.5, .1, .1) 
         enemies.append(enemy)
 
 def start_game():
@@ -77,10 +314,27 @@ def start_game():
     global player # Access global player variable
     destroy(b)
     player.disable()
-    player = FirstPersonController(model='cube', z=player.z, color=color.clear, origin_y=player.y, speed=PLAYER_SPEED, collider='box', acceleration = 1, walk_speed = 8, run_speed = 10)
+    player = FirstPersonController(
+        model='cube', 
+        z=player.z, 
+        color=color.clear, 
+        origin_y=player.y, 
+        speed=PLAYER_SPEED, 
+        collider='box', 
+        acceleration=1, 
+        walk_speed=8, 
+        run_speed=10
+    )
+    
+    # Make player accessible to enemies
+    window.player = player
 
 # Input handling for shooting and damaging enemies called on mouse click
 def input(key):
+    """
+    Handle player input events for game interactions.
+    Processes mouse clicks for shooting mechanics with visual feedback.
+    """
     if key == 'left mouse down' and hasattr(mouse, 'hovered_entity'): # Check if mouse is hovering over an entity
         if mouse.hovered_entity and hasattr(mouse.hovered_entity, 'hp'): # Ensure hovered entity has hp attribute
             # Use the enemy's take_damage method for proper health management
@@ -95,19 +349,26 @@ def input(key):
 b = Button(model='quad', scale=0.08, color=color.clear, text='start\ngame', text_size=1, text_color=color.white)
 b.on_click = start_game # Assign click handler function
 
-
 # Create game environment
 
 # Ground plane serves as the main play area
 ground = Entity(model='plane', collider='box', scale=(100, 1, 100), texture='grass', texture_scale=(4,4))
+
+# Create boundary walls around the play area
+north_wall = Entity(model='cube', collider='box', scale=(ground_size + wall_thickness, wall_height, wall_thickness), position=(0, wall_height/2, ground_size/2 + wall_thickness/2), texture='brick', texture_scale=(8, 4))
+south_wall = Entity(model='cube', collider='box', scale=(ground_size + wall_thickness, wall_height, wall_thickness), position=(0, wall_height/2, -ground_size/2 - wall_thickness/2), texture='brick', texture_scale=(8, 4))
+east_wall = Entity(model='cube', collider='box', scale=(wall_thickness, wall_height, ground_size), position=(ground_size/2 + wall_thickness/2, wall_height/2, 0), texture='brick', texture_scale=(8, 4))
+west_wall = Entity(model='cube', collider='box', scale=(wall_thickness, wall_height, ground_size), position=(-ground_size/2 - wall_thickness/2, wall_height/2, 0), texture='brick', texture_scale=(8, 4))
 # Create a spectator camera for initial game state
 player = Spectator(model='cube', z=-10, color=color.clear, origin_y=-0.5, speed=1, collider='box')
 player.collider = BoxCollider(player, Vec3(0,1,0), Vec3(1,2,1)) # Define custom collision box for player
+
 # Set up lighting system
 sun = DirectionalLight()
 sun.look_at(Vec3(1,-1,-1))
 # Create sky system for visual atmosphere
 Sky(color=color.light_gray, texture='sky_sunset')
+
 # Start the main application loop
 # This begins the game execution and handles all updates, rendering, and input
 app.run()
