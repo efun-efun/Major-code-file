@@ -14,7 +14,7 @@ app = Ursina()
 # Set window to 30% of screen size
 window.windowed_size = WINDOW_SIZE
 window.update_aspect_ratio() # Maintain proper aspect ratio after resize
-HealthBar() # Initialize a health bar prefab
+player_hb = HealthBar() # Initialize a health bar prefab
 #wall model parameters
 wall_height = 10
 wall_thickness = 2
@@ -31,6 +31,7 @@ class Enemy(Entity):
     Features multiple AI states: patrol, chase, attack, and flee.
     Enemies can detect the player, navigate around obstacles, and engage in combat.
     """
+    global player_hb
     def __init__(self, **kwargs):
         super().__init__(
             parent=shootables_parent, 
@@ -78,7 +79,7 @@ class Enemy(Entity):
         self.patrol_wait_time = 0  # Time to wait at patrol points
         
         # Attack system
-        self.attack_cooldown = 0  # Time until next attack
+        self.attack_cooldown = 1  # Time until next attack
         self.attack_damage = 15   # Damage dealt to player
         
         # Visual indicators for AI state
@@ -166,7 +167,7 @@ class Enemy(Entity):
         for i in range(num_points):
             # Generate points in a circle around spawn point
             angle = (i / num_points) * 2 * math.pi
-            radius = random.uniform(3, 6)
+            radius = random.uniform(3, 40)
             patrol_x = base_x + math.cos(angle) * radius
             patrol_z = base_z + math.sin(angle) * radius
             
@@ -294,6 +295,7 @@ class Enemy(Entity):
             window.player.take_damage(self.attack_damage)
         
         print(f"Enemy attacks player for {self.attack_damage} damage!")
+        player_hb.value -= self.attack_damage  # Reduce player health bar
 
     def flee_behavior(self):
         """
@@ -369,6 +371,7 @@ def update():
     global enemies
     enemies = [enemy for enemy in enemies if enemy.enabled]
     if len(enemies) < MAX_ENEMIES:
+        player_hb.value += 10  # Gradually regenerate player health over time
         enemy = Enemy() # Create a new enemy instance
         enemies.append(enemy)
 
