@@ -15,10 +15,14 @@ app = Ursina()
 window.windowed_size = WINDOW_SIZE
 window.update_aspect_ratio() # Maintain proper aspect ratio after resize
 player_hb = HealthBar() # Initialize a health bar prefab
+player_hb.value = 100 # Set initial health value
 #wall model parameters
 wall_height = 10
 wall_thickness = 2
 ground_size = 100
+
+game_state = 'menu'  # Start in menu state
+death_text = None    # Store reference to death text
 
 # Create a parent entity for shootable objects
 shootables_parent = Entity()
@@ -38,7 +42,7 @@ class Enemy(Entity):
             model='cube', 
             scale=(1, 2, 1), 
             origin_y=-.5, 
-            position=(random.randint(-15, 15), 0, random.randint(-15, 15)), 
+            position=(random.randint(-30, 30), 0, random.randint(-30, 30)), 
             color=color.light_gray, 
             collider='box',
             shader=lit_with_shadows_shader, 
@@ -78,8 +82,8 @@ class Enemy(Entity):
         self.current_patrol_index = 0  # Current patrol point target
         self.patrol_wait_time = 0  # Time to wait at patrol points
         
-        # Attack system
-        self.attack_cooldown = 1  # Time until next attack
+        # Attack system - FIXED: Start with 2 second cooldown
+        self.attack_cooldown = 2.0  # Start with 2 second cooldown before first attack
         self.attack_damage = 15   # Damage dealt to player
         
         # Visual indicators for AI state
@@ -276,15 +280,16 @@ class Enemy(Entity):
         Attack AI behavior - damage player when in range.
         Enemy attacks periodically with visual feedback.
         """
+        # Always decrement attack cooldown
         if self.attack_cooldown > 0:
             self.attack_cooldown -= time.dt
-            return
+            return  # Don't attack while on cooldown
             
         if not hasattr(window, 'player') or not window.player:
             return
             
         # Attack the player
-        self.attack_cooldown = 2.0  # 2 second cooldown between attacks
+        self.attack_cooldown = 2.0  # Reset to 2 second cooldown between attacks
         
         # Visual attack feedback - briefly change color
         self.color = color.yellow
@@ -329,10 +334,6 @@ class Enemy(Entity):
             self.attack_behavior()
         elif self.ai_state == "flee":
             self.flee_behavior()
-            
-        # Update attack cooldown
-        if self.attack_cooldown > 0:
-            self.attack_cooldown -= time.dt
 
     def take_damage(self, damage):
         """
@@ -361,31 +362,60 @@ class Enemy(Entity):
         return self.hp <= 0
 
 enemies = []
+def player_death():
+    """
+    Handle player death scenario.
+    Disables player controls and displays game over message.
+    """
+    global player, game_state, death_text
+    
+    game_state = 'dead'
+    
+    # Disable the player
+    if hasattr(window, 'player') and window.player:
+        window.player.disable()
+        # Optional: make player invisible or move them
+        window.player.color = color.clear
+    
+    # Create death text and store reference globally
+    death_text = Text(
+        text='You Died\nPress "R" To Restart', 
+        origin=(0,0), 
+        scale=3, 
+        color=color.red, 
+        background=True
+    )
 
 def update():
     """
     Main game loop function called every frame by Ursina.
-    Manages enemy spawning to maintain consistent gameplay challenge.
-    Ensures exactly 10 enemies are present at all times.
+    Manages enemy spawning and game state transitions.
     """
-    global enemies
-    enemies = [enemy for enemy in enemies if enemy.enabled]
-    if len(enemies) < MAX_ENEMIES:
-        player_hb.value += 10  # Gradually regenerate player health over time
-        enemy = Enemy() # Create a new enemy instance
-        enemies.append(enemy)
-
-    update_sprint()
+    global enemies, game_state
+    
+    # Only check for death when playing
+    if game_state == 'playing':
+        if player_hb.value <= 0:
+            player_death()
+            return  # Exit early, don't continue with game logic
+        
+        # Normal game logic only when playing
+        enemies = [enemy for enemy in enemies if enemy.enabled]
+        if len(enemies) < MAX_ENEMIES:
+            player_hb.value += 10
+            enemy = Enemy()
+            enemies.append(enemy)
+        
+        update_sprint()
 
 def start_game():
     """
     Transition function from menu state to active gameplay.
-    Switches player from spectator mode to first-person controller.
-    Removes menu UI elements and initializes game systems.
     """
-    global player # Access global player variable
-    destroy(b)
+    global player, game_state
+    destroy(b)  # Remove start button
     player.disable()
+    
     player = FirstPersonController(
         model='cube', 
         z=player.z, 
@@ -398,8 +428,53 @@ def start_game():
         run_speed=10
     )
     
+    game_state = 'playing'
+    window.player = player
+
+def restart_game():
+    """
+    Restart the game by reloading the application.
+    Resets all game state and entities to initial conditions.
+    """
+    global enemies, player, player_hb, game_state, death_text
+    
+    # Clean up death text
+    if death_text:
+        destroy(death_text)
+        death_text = None
+    
+    # Clear all enemies
+    for enemy in enemies:
+        destroy(enemy)
+    enemies.clear()
+    
+    # Reset player health
+    player_hb.value = 100
+    
+    # Recreate the player
+    if hasattr(window, 'player') and window.player:
+        old_pos = window.player.position
+        destroy(window.player)
+    else:
+        old_pos = Vec3(0, 0, -10)
+    
+    player = FirstPersonController(
+        model='cube', 
+        position=old_pos,
+        color=color.clear, 
+        origin_y=-0.5, 
+        speed=PLAYER_SPEED, 
+        collider='box', 
+        acceleration=1, 
+        walk_speed=8, 
+        run_speed=10
+    )
+    
     # Make player accessible to enemies
     window.player = player
+    
+    # Set game state back to playing
+    game_state = 'playing'
 
 # Sprint functionality
 def update_sprint():
@@ -413,20 +488,29 @@ def update_sprint():
 def input(key):
     """
     Handle player input events for game interactions.
-    Processes mouse clicks for shooting mechanics with visual feedback.
+    Processes mouse clicks for shooting and restart functionality.
     """
-    if key == 'left mouse down' and hasattr(mouse, 'hovered_entity'): # Check if mouse is hovering over an entity
-        if mouse.hovered_entity and hasattr(mouse.hovered_entity, 'hp'): # Ensure hovered entity has hp attribute
-            # Use the enemy's take_damage method for proper health management
-            enemy_killed = mouse.hovered_entity.take_damage(25)
-
-            if enemy_killed: # Remove entity if health is depleted before destroying
-                if mouse.hovered_entity in enemies:
-                    enemies.remove(mouse.hovered_entity)
-                destroy(mouse.hovered_entity) # Destroy the entity if health is depleted
+    global game_state
+    
+    # Handle restart when dead
+    if key == 'r' and game_state == 'dead':
+        restart_game()
+        return
+    
+    # Handle shooting only when playing
+    if key == 'left mouse down' and game_state == 'playing':
+        if hasattr(mouse, 'hovered_entity') and mouse.hovered_entity:
+            if hasattr(mouse.hovered_entity, 'hp') and hasattr(mouse.hovered_entity, 'ai_state'):
+                if mouse.hovered_entity.ai_state == 'chase' or mouse.hovered_entity.ai_state == 'attack' or mouse.hovered_entity.ai_state == 'flee':
+                    # Use the enemy's take_damage method
+                    enemy_killed = mouse.hovered_entity.take_damage(25)
+                    if enemy_killed:
+                        if mouse.hovered_entity in enemies:
+                            enemies.remove(mouse.hovered_entity)
+                        destroy(mouse.hovered_entity)
 
 # Create start game button for menu interface
-b = Button(model='quad', scale=0.08, color=color.clear, text='start\ngame', text_size=1, text_color=color.white)
+b = Button(model='quad', scale=0.08, color=color.black, text='start\ngame', text_size=1, text_color=color.white)
 b.on_click = start_game # Assign click handler function
 
 # Create game environment
@@ -440,7 +524,7 @@ south_wall = Entity(model='cube', collider='box', scale=(ground_size + wall_thic
 east_wall = Entity(model='cube', collider='box', scale=(wall_thickness, wall_height, ground_size), position=(ground_size/2 + wall_thickness/2, wall_height/2, 0), texture='brick', texture_scale=(8, 4))
 west_wall = Entity(model='cube', collider='box', scale=(wall_thickness, wall_height, ground_size), position=(-ground_size/2 - wall_thickness/2, wall_height/2, 0), texture='brick', texture_scale=(8, 4))
 # Create a spectator camera for initial game state
-player = Spectator(model='cube', z=-10, color=color.clear, origin_y=-0.5, speed=1, collider='box')
+player = Spectator(model='cube', z=-43, color=color.clear, origin_y=-0.5, speed=1, collider='box')
 player.collider = BoxCollider(player, Vec3(0,1,0), Vec3(1,2,1)) # Define custom collision box for player
 
 # Set up lighting system
