@@ -16,10 +16,29 @@ window.windowed_size = WINDOW_SIZE
 window.update_aspect_ratio() # Maintain proper aspect ratio after resize
 player_hb = HealthBar() # Initialize a health bar prefab
 player_hb.value = 100 # Set initial health value
+
+# Initialize stamina system
+player_stamina = HealthBar(show_text=False) # Create stamina bar without text
+player_stamina.value = 100  # Start with full stamina
+player_stamina.bar.color = color.green  # Make stamina bar blue
+player_stamina.bar.position = (0, -2)  # Position it below health bar
+player_stamina.text_entity.text = 'Stamina'  # Label the stamina bar
+
+# Stamina system variables
+max_stamina = 100
+current_stamina = max_stamina
+stamina_drain_rate = 30  # Stamina lost per second while sprinting
+stamina_regen_rate = 20  # Stamina gained per second while not sprinting
+stamina_regen_delay = 1.0  # Delay before stamina starts regenerating after sprinting
+stamina_regen_timer = 0.0  # Timer to track regen delay
+can_sprint = True  # Whether player can currently sprint
+
 #wall model parameters
 wall_height = 10
 wall_thickness = 2
 ground_size = 100
+
+MAX_ENEMIES = 10  # Maximum number of enemies allowed simultaneously
 
 game_state = 'menu'  # Start in menu state
 death_text = None    # Store reference to death text
@@ -82,8 +101,8 @@ class Enemy(Entity):
         self.current_patrol_index = 0  # Current patrol point target
         self.patrol_wait_time = 0  # Time to wait at patrol points
         
-        # Attack system - FIXED: Start with 2 second cooldown
-        self.attack_cooldown = 2.0  # Start with 2 second cooldown before first attack
+        # Attack system: Start with 1 second cooldown
+        self.attack_cooldown = 1.0  # Start with 1 second cooldown before first attack
         self.attack_damage = 15   # Damage dealt to player
         
         # Visual indicators for AI state
@@ -360,6 +379,52 @@ class Enemy(Entity):
 
         # Return True if the enemy is dead (HP <= 0)
         return self.hp <= 0
+        
+def update_stamina():
+    """
+    Update stamina system based on player movement state.
+    Handles stamina drain while sprinting and regeneration when not sprinting.
+    """
+    global current_stamina, stamina_regen_timer, can_sprint, player_stamina
+    
+    if not hasattr(window, 'player') or not window.player:
+        return
+    
+    is_sprinting = held_keys['shift'] and can_sprint
+    is_moving = any([held_keys['w'], held_keys['a'], held_keys['s'], held_keys['d']])
+    
+    if is_sprinting and is_moving:
+        # Player is sprinting - drain stamina
+        current_stamina -= stamina_drain_rate * time.dt
+        current_stamina = max(0, current_stamina)  # Don't go below 0
+        stamina_regen_timer = stamina_regen_delay  # Reset regen timer
+        
+        # If stamina is depleted, disable sprinting
+        if current_stamina <= 0:
+            can_sprint = False
+    else:
+        # Player is not sprinting - regenerate stamina after delay
+        if stamina_regen_timer > 0:
+            stamina_regen_timer -= time.dt
+        else:
+            # Regenerate stamina
+            current_stamina += stamina_regen_rate * time.dt
+            current_stamina = min(max_stamina, current_stamina)  # Don't exceed max
+            
+            # Re-enable sprinting when stamina is above 25%
+            if current_stamina >= max_stamina * 0.25:
+                can_sprint = True
+    
+    # Update stamina bar visual
+    player_stamina.value = current_stamina
+    
+    # Change stamina bar color based on stamina level
+    if current_stamina > max_stamina * 0.6:
+        player_stamina.bar.color = color.green
+    elif current_stamina > max_stamina * 0.3:
+        player_stamina.bar.color = color.yellow
+    else:
+        player_stamina.bar.color = color.red
 
 enemies = []
 def player_death():
@@ -391,8 +456,11 @@ def update():
     Main game loop function called every frame by Ursina.
     Manages enemy spawning and game state transitions.
     """
-    global enemies, game_state
+    global enemies, game_state, MAX_ENEMIES
     
+    if MAX_ENEMIES < 50:  # Cap maximum enemies to prevent overflow
+        MAX_ENEMIES += 0.01
+
     # Only check for death when playing
     if game_state == 'playing':
         if player_hb.value <= 0:
@@ -402,17 +470,18 @@ def update():
         # Normal game logic only when playing
         enemies = [enemy for enemy in enemies if enemy.enabled]
         if len(enemies) < MAX_ENEMIES:
-            player_hb.value += 10
             enemy = Enemy()
             enemies.append(enemy)
         
         update_sprint()
+        update_stamina()  # Update stamina system
 
 def start_game():
     """
     Transition function from menu state to active gameplay.
     """
     global player, game_state
+    destroy(menu_txt)  # Remove menu text
     destroy(b)  # Remove start button
     player.disable()
     
@@ -436,7 +505,16 @@ def restart_game():
     Restart the game by reloading the application.
     Resets all game state and entities to initial conditions.
     """
-    global enemies, player, player_hb, game_state, death_text
+    global enemies, player, player_hb, player_stamina, current_stamina, can_sprint, stamina_regen_timer, game_state, death_text, MAX_ENEMIES
+    
+    MAX_ENEMIES = 10  # Reset max enemies
+    
+    # Reset stamina system
+    current_stamina = max_stamina
+    can_sprint = True
+    stamina_regen_timer = 0.0
+    player_stamina.value = current_stamina
+    player_stamina.bar.color = color.blue
     
     # Clean up death text
     if death_text:
@@ -479,7 +557,7 @@ def restart_game():
 # Sprint functionality
 def update_sprint():
     if hasattr(window, 'player') and window.player:
-        if held_keys['shift']:
+        if held_keys['shift'] and can_sprint and current_stamina > 0:
             window.player.speed = 15  # Sprint speed
         else:
             window.player.speed = 8   # Normal walk speed
@@ -505,12 +583,14 @@ def input(key):
                     # Use the enemy's take_damage method
                     enemy_killed = mouse.hovered_entity.take_damage(25)
                     if enemy_killed:
+                        player_hb.value += 10
                         if mouse.hovered_entity in enemies:
                             enemies.remove(mouse.hovered_entity)
                         destroy(mouse.hovered_entity)
 
 # Create start game button for menu interface
 b = Button(model='quad', scale=0.08, color=color.black, text='start\ngame', text_size=1, text_color=color.white)
+menu_txt = Text(text='Welcome to the Game!\nUse WASD to move, shift to sprint if you have stamina (top left), mouse to look around.\nLeft click to shoot enemies.\nYou will only be able to attack enemies with the orange or purple marker above them.\nEnemies will chase you with the orange marker and will otherwise patrol if not in range.', origin=(0,0), scale=1, y=0.3, background=True)
 b.on_click = start_game # Assign click handler function
 
 # Create game environment
